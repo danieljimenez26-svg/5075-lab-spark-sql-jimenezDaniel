@@ -1,0 +1,30 @@
+# Metadatos y almacén local de Spark / Hive
+metastore_db/
+spark-warehouse/
+derby.log
+.ivy2/
+
+# Checkpoints y datos temporales locales
+checkpoints/
+tmp/
+*.parquet
+*.crc
+
+# Ignorar todo dentro de lab-data/ (incluidos duplicados), salvo el CSV inicial
+lab-data/*
+!lab-data/telemetria_envios.csv
+
+# Borrador usado para generar el PDF
+docs/informe_evidencias.md
+
+# Entornos y caché de Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/
+*.log

@@ -1,0 +1,58 @@
+from pyspark.sql import SparkSession
+
+
+def main() -> None:
+    spark = (
+        SparkSession.builder
+        .appName("AlertasCadenaFrioStreamingSQL")
+        .getOrCreate()
+    )
+
+    spark.sparkContext.setLogLevel("WARN")
+
+    # 1. Lectura continua desde Kafka (puerto interno 29092 de docker-compose.yml)
+    kafka_df = (
+        spark.readStream
+        .format("kafka")
+        .option("kafka.bootstrap.servers", "kafka:29092")
+        .option("subscribe", "telemetria-sensores")
+        .option("startingOffsets", "earliest")
+        .load()
+    )
+
+    # 2. Registro de vista temporal para delegar toda la lógica a Spark SQL
+    kafka_df.createOrReplaceTempView("kafka_raw")
+
+    # 3. Parseo JSON y filtrado de rotura térmica (> 8.0 °C) 100% en Spark SQL
+    alertas_df = spark.sql("""
+        SELECT
+            evento.id_envio,
+            evento.id_ruta,
+            evento.temperatura_c,
+            evento.marca_tiempo
+        FROM (
+            SELECT from_json(
+                CAST(value AS STRING),
+                'id_envio STRING, id_ruta STRING, temperatura_c DOUBLE, marca_tiempo TIMESTAMP'
+            ) AS evento
+            FROM kafka_raw
+        )
+        WHERE evento.temperatura_c > 8.0
+    """)
+
+    # 4. Persistencia tolerante a fallos en HDFS en formato Parquet
+    query = (
+        alertas_df.writeStream
+        .format("parquet")
+        .outputMode("append")
+        .option("path", "hdfs://namenode:9000/datos/alertas_termicas/")
+        .option("checkpointLocation", "hdfs://namenode:9000/checkpoints/alertas_termicas/")
+        .trigger(processingTime="10 seconds")
+        .start()
+    )
+
+    query.awaitTermination()
+
+
+if __name__ == "__main__":
+    main()
