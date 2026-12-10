@@ -1,123 +1,56 @@
-# Práctica 5075: Procesamiento Batch y Streaming con Spark SQL, HDFS y Kafka
+# Misión de Refuerzo: Cuarentena de Datos, Enriquecimiento Stream-Static y Optimización en Spark SQL
 
-**Alumno:** Daniel Jiménez  
-**Curso:** Especialización en Inteligencia Artificial y Big Data  
-
----
-
-## ¿En qué consiste este proyecto?
-
-En esta práctica he montado un entorno Big Data usando **Docker Compose** para procesar datos de envíos logísticos de dos formas distintas pero conectadas:
-
-1. **Procesamiento por lotes (Batch):** Partiendo de un archivo CSV histórico (`telemetria_envios.csv`) guardado en HDFS, he usado **Spark SQL** para filtrar los envíos entregados, calcular medias de tiempo y temperatura por ruta y zona, y guardar el resultado en formato **Parquet** dividido en carpetas según la zona.
-2. **Procesamiento en tiempo real (Streaming):** Usando **Apache Kafka** y **PySpark Structured Streaming**, he creado un sistema que lee mensajes de sensores en tiempo real, filtra mediante SQL los envíos que superan los `8.0 °C` (rotura de cadena de frío) y guarda esas alertas en HDFS sin perder ningún dato aunque se detenga el programa.
+**Módulo Profesional:** 5075 — Sistemas de Big Data (Curso de Especialización en IA y Big Data)  
+**Rama de trabajo:** `refuerzo-spark-sql`
 
 ---
 
-## Estructura de carpetas
+## 1. Integridad y Capa de Cuarentena en Batch (Evidencia E1)
 
-```text
-5075-lab-spark-sql-jimenezDaniel/
-├── docker-compose.yml              # Contenedores de HDFS, Spark y Kafka
-├── hadoop.env                      # Configuración de Hadoop/HDFS
-├── sql/
-│   └── etl_logistica.sql           # Consulta Spark SQL para el proceso Batch
-├── src/
-│   └── streaming_alertas_sql.py    # Script Python con Spark Streaming y SQL
-├── lab-data/
-│   └── telemetria_envios.csv       # Datos iniciales en CSV
-├── docs/
-│   ├── informe_evidencias.pdf      # Documento con las capturas y explicaciones
-│   └── img/                        # Capturas de pantalla de la práctica
-└── README.md                       # Este archivo
-```
+Para evitar el descarte silencioso de anomalías de telemetría y garantizar la trazabilidad forense, se ha desarrollado el script declarativo [`sql/auditoria_calidad.sql`](sql/auditoria_calidad.sql) sobre `/datos/raw/telemetria_envios.csv` [1]:
+
+* **Aislamiento en Parquet:** Los registros con `temperatura_c IS NULL` o `retraso_min < 0` se persisten en `hdfs://namenode:9000/datos/cuarentena/batch_rechazados/` etiquetados con la columna calculada `motivo_rechazo` (`TEMP_NULA`, `RETRASO_NEGATIVO` o `MULTIPLE`).
+* **KPI de integridad:** Sobre un total de **500** registros leídos, **450** son válidos y **50** han sido derivados a cuarentena, obteniendo un **90.00 %** de integridad.
+
+![Archivos Parquet en cuarentena HDFS](docs/evidencias/evidencia_E1a_hdfs_cuarentena.png)
+
+![Cálculo de KPI de integridad en Spark SQL](docs/evidencias/evidencia_E1b_kpi_integridad.png)
 
 ---
 
-## Requisitos previos
+## 2. Enriquecimiento Stream-Static en Tiempo Real (Evidencia E2)
 
-* Tener instalado **Docker Desktop** (o Docker Engine) y **Docker Compose**.
-* Contar con al menos **6 GB de RAM** disponibles para levantar a la vez HDFS, Spark y Kafka.
+En [`src/streaming_enriquecido_sql.py`](src/streaming_enriquecido_sql.py) se ha implementado el patrón híbrido (`createOrReplaceTempView` + `spark.sql()`) para cruzar en tiempo real el flujo de Kafka (`telemetria-sensores`) con la tabla estática en Parquet (`catalogo_rutas`) [4]:
 
----
+* **Lógica íntegra en SQL:** Se parsea el JSON con `from_json`, se filtran alertas (`temperatura_c > 8.0`), se ejecuta un `LEFT JOIN` por `id_ruta`, se calcula `desviacion_c` y se clasifica la severidad (`CRITICA` si `temperatura_c >= 12.0`, `ALTA` en caso contrario).
+* **Validación de resiliencia (`LEFT JOIN`):** Tras emitir 5 eventos de prueba, el sistema descartó el envío normal (`ENV-203`, `4.2 °C`), clasificó dos alertas como `CRITICA` (`ENV-202` y `ENV-205`), una como `ALTA` (`ENV-201`) y conservó la alerta de ruta no catalogada (`ENV-204`, `RUTA-INEXISTENTE-99`) con valores `NULL` en `zona` y `desviacion_c`.
 
-## Cómo ponerlo en marcha paso a paso
+![Productor de eventos en Kafka](docs/evidencias/evidencia_E2a_productor_eventos.png)
 
-### 1. Arrancar los contenedores
-Desde la carpeta raíz del proyecto en la terminal:
-
-```bash
-docker compose up -d
-```
-
-### 2. Crear las carpetas en HDFS y subir el CSV
-
-```bash
-docker exec -it namenode hdfs dfs -mkdir -p /datos/raw /datos/curated /datos/alertas_termicas /checkpoints/alertas_termicas
-docker exec -it namenode hdfs dfs -put -f /lab-data/telemetria_envios.csv /datos/raw/
-```
-
-### 3. Ejecutar la parte Batch (SQL)
-Lanzamos el script SQL en Spark para limpiar los datos y guardar la tabla particionada:
-
-```bash
-docker exec -it spark-master /opt/spark/bin/spark-sql --master spark://spark-master:7077 -f /lab-data/sql/etl_logistica.sql
-```
-
-Para comprobar que se han creado las carpetas por zona en HDFS:
-
-```bash
-docker exec -it namenode hdfs dfs -ls -R /datos/curated/resumen_rutas/
-```
-
-### 4. Preparar Kafka y arrancar el Streaming
-Primero creamos el *topic* donde llegarán los datos de los sensores:
-
-```bash
-docker exec -it kafka /opt/kafka/bin/kafka-topics.sh --create --topic telemetria-sensores --bootstrap-server kafka:29092 --partitions 1 --replication-factor 1
-```
-
-Después lanzamos el script de Python que se queda escuchando en tiempo real:
-
-```bash
-docker exec -it spark-master /opt/spark/bin/spark-submit \
-  --master spark://spark-master:7077 \
-  --conf spark.jars.ivy=/tmp/.ivy2 \
-  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3 \
-  /lab-data/src/streaming_alertas_sql.py
-```
-
-### 5. Enviar mensajes de prueba desde Kafka
-En otra terminal abrimos el productor de consola de Kafka:
-
-```bash
-docker exec -it kafka /opt/kafka/bin/kafka-console-producer.sh --topic telemetria-sensores --bootstrap-server kafka:29092
-```
-
-Y pegamos eventos en formato JSON como este:
-
-```json
-{"id_envio": "ENV-9002", "id_ruta": "RUTA-N01", "temperatura_c": 9.5, "marca_tiempo": "2026-12-01 10:00:05"}
-```
-
-### 6. Ver las alertas guardadas en HDFS
-
-```bash
-docker exec -it spark-master /opt/spark/bin/spark-sql --master spark://spark-master:7077 -e 'SELECT * FROM parquet.`hdfs://namenode:9000/datos/alertas_termicas/` ORDER BY id_envio;'
-```
+![Consulta de alertas enriquecidas en HDFS](docs/evidencias/evidencia_E2b_tabla_enriquecida.png)
 
 ---
 
-## Enlaces útiles y apagado
+## 3. Auditoría de Optimización en Catalyst y Spark Web UI (Evidencia E3)
 
-* **Interfaz web de Spark (mientras corre un job):** `http://localhost:4040`
-* **Interfaz del clúster Spark Master:** `http://localhost:8080`
-* **Interfaz web de HDFS:** `http://localhost:9870`
+1. **¿Ha aplicado Catalyst un `BroadcastHashJoin` automáticamente sobre `catalogo_rutas`? ¿Por qué es preferible frente a un `SortMergeJoin` en streaming?**  
+   **Sí.** En el plan físico (`query.explain(True)`) se confirma que el optimizador Catalyst inserta un `BroadcastExchange` sobre `catalogo_rutas` y resuelve el cruce mediante **`BroadcastHashJoin`** al detectar que la tabla estática es inferior al umbral `spark.sql.autoBroadcastJoinThreshold` (10 MB por defecto) [2]. En un entorno de Structured Streaming, `BroadcastHashJoin` es muy superior a `SortMergeJoin` porque evita redistribuir por red (*shuffle*) y ordenar el flujo continuo de Kafka en cada micro-lote: la tabla de dimensiones se envía una sola vez a la memoria RAM de los ejecutores y cada partición del stream realiza búsquedas locales en tabla hash sin tráfico de red ni gestión de estado de *shuffle*.
 
-Para detener los contenedores sin borrar los volúmenes ni los datos guardados:
+2. **Comparativa de Shuffle Read/Write y Stages frente a la práctica anterior:**  
+   En la práctica base (sin cruces), cada micro-lote se resolvía en 1 único *Stage* con **0.0 B** de *Shuffle Read/Write*. En esta ampliación, pese a incorporar un `LEFT JOIN` entre el stream y el catálogo histórico, la pestaña *Stages* de la Spark Web UI mantiene **0.0 B de Shuffle Read/Write** en los micro-lotes (añadiendo únicamente el *Stage* inicial de difusión del broadcast) [3], demostrando que el enriquecimiento no penaliza la latencia ni el ancho de banda del clúster.
 
-```bash
-docker compose down
-```
+![Plan físico de Catalyst con BroadcastHashJoin](docs/evidencias/evidencia_E3a_catalyst_plan.png)
 
-*(Nota: si se ejecuta `docker compose down -v`, se eliminarán también los datos guardados en HDFS y Kafka).*
+![Métricas de Stages y Shuffle en Spark Web UI](docs/evidencias/evidencia_E3b_webui_stages.png)
+
+---
+
+## Referencias
+
+[1] España, "Real Decreto 279/2021, de 20 de abril, por el que se establece el Curso de especialización en Inteligencia Artificial y Big Data y se fijan los aspectos básicos del currículo," *Boletín Oficial del Estado*, núm. 107, pp. 53463-53495, 5 mayo 2021. Disponible: https://www.boe.es/eli/es/rd/2021/04/20/279
+
+[2] Apache Software Foundation, "Spark SQL, DataFrames and Datasets Guide - Performance Tuning," *Apache Spark Documentation*, 2026. Disponible: https://spark.apache.org/docs/latest/sql-performance-tuning.html
+
+[3] Apache Software Foundation, "Web UI Monitoring and Instrumentation," *Apache Spark Documentation*, 2026. Disponible: https://spark.apache.org/docs/latest/web-ui.html
+
+[4] Apache Software Foundation, "Structured Streaming Programming Guide - Stream-static Joins," *Apache Spark Documentation*, 2026. Disponible: https://spark.apache.org/docs/latest/streaming/index.html
