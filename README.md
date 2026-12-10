@@ -2,7 +2,9 @@
 
 **Módulo Profesional:** 5075 — Sistemas de Big Data (Curso de Especialización en IA y Big Data)  
 **Rama de trabajo:** `refuerzo-spark-sql`
-
+---
+## Hemos sustituido el README.md por REFUERZO.md.
+### Trabajo realizado por: Gonzalo Frutos y Daniel Jiménez.
 ---
 
 ## 1. Integridad y Capa de Cuarentena en Batch (Evidencia E1)
