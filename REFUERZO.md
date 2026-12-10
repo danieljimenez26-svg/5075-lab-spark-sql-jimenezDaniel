@@ -12,9 +12,9 @@ Para evitar el descarte silencioso de anomalías de telemetría y garantizar la 
 * **Aislamiento en Parquet:** Los registros con `temperatura_c IS NULL` o `retraso_min < 0` se persisten en `hdfs://namenode:9000/datos/cuarentena/batch_rechazados/` etiquetados con la columna calculada `motivo_rechazo` (`TEMP_NULA`, `RETRASO_NEGATIVO` o `MULTIPLE`).
 * **KPI de integridad:** Sobre un total de **500** registros leídos, **450** son válidos y **50** han sido derivados a cuarentena, obteniendo un **90.00 %** de integridad.
 
-![Archivos Parquet en cuarentena HDFS](docs/img/evidencia_E1a_hdfs_cuarentena.png)
+![Archivos Parquet en cuarentena HDFS](docs/evidencias/evidencia_E1a_hdfs_cuarentena.png)
 
-![Cálculo de KPI de integridad en Spark SQL](docs/img/evidencia_E1b_kpi_integridad.png)
+![Cálculo de KPI de integridad en Spark SQL](docs/evidencias/evidencia_E1b_kpi_integridad.png)
 
 ---
 
@@ -25,9 +25,9 @@ En [`src/streaming_enriquecido_sql.py`](src/streaming_enriquecido_sql.py) se ha 
 * **Lógica íntegra en SQL:** Se parsea el JSON con `from_json`, se filtran alertas (`temperatura_c > 8.0`), se ejecuta un `LEFT JOIN` por `id_ruta`, se calcula `desviacion_c` y se clasifica la severidad (`CRITICA` si `temperatura_c >= 12.0`, `ALTA` en caso contrario).
 * **Validación de resiliencia (`LEFT JOIN`):** Tras emitir 5 eventos de prueba, el sistema descartó el envío normal (`ENV-203`, `4.2 °C`), clasificó dos alertas como `CRITICA` (`ENV-202` y `ENV-205`), una como `ALTA` (`ENV-201`) y conservó la alerta de ruta no catalogada (`ENV-204`, `RUTA-INEXISTENTE-99`) con valores `NULL` en `zona` y `desviacion_c`.
 
-![Productor de eventos en Kafka](docs/img/evidencia_E2a_productor_eventos.png)
+![Productor de eventos en Kafka](docs/evidencias/evidencia_E2a_productor_eventos.png)
 
-![Consulta de alertas enriquecidas en HDFS](docs/img/evidencia_E2b_tabla_enriquecida.png)
+![Consulta de alertas enriquecidas en HDFS](docs/evidencias/evidencia_E2b_tabla_enriquecida.png)
 
 ---
 
@@ -39,9 +39,9 @@ En [`src/streaming_enriquecido_sql.py`](src/streaming_enriquecido_sql.py) se ha 
 2. **Comparativa de Shuffle Read/Write y Stages frente a la práctica anterior:**  
    En la práctica base (sin cruces), cada micro-lote se resolvía en 1 único *Stage* con **0.0 B** de *Shuffle Read/Write*. En esta ampliación, pese a incorporar un `LEFT JOIN` entre el stream y el catálogo histórico, la pestaña *Stages* de la Spark Web UI mantiene **0.0 B de Shuffle Read/Write** en los micro-lotes (añadiendo únicamente el *Stage* inicial de difusión del broadcast) [3], demostrando que el enriquecimiento no penaliza la latencia ni el ancho de banda del clúster.
 
-![Plan físico de Catalyst con BroadcastHashJoin](docs/img/evidencia_E3a_catalyst_plan.png)
+![Plan físico de Catalyst con BroadcastHashJoin](docs/evidencias/evidencia_E3a_catalyst_plan.png)
 
-![Métricas de Stages y Shuffle en Spark Web UI](docs/img/evidencia_E3b_webui_stages.png)
+![Métricas de Stages y Shuffle en Spark Web UI](docs/evidencias/evidencia_E3b_webui_stages.png)
 
 ---
 
